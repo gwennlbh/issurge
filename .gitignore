@@ -4,3 +4,6 @@ issurge/__pycache__
 coverage.xml
 aur/
 junit.xml
+
+__pycache__/
+*.pyc
