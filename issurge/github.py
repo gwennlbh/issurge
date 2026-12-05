@@ -2,8 +2,10 @@ import json
 from functools import cache
 from itertools import chain
 from typing import Any, Literal, NamedTuple
+from urllib.parse import urlencode
 
 from rich import print
+from webcolors import name_to_hex
 
 from issurge.utils import run
 
@@ -17,6 +19,10 @@ class OwnerInfo(NamedTuple):
         yield "in_org", self.in_organization, False
         yield "owner", self.owner, ""
         yield "repo", self.repo, ""
+
+    @property
+    def fullname(self) -> str:
+        return f"{self.owner}/{self.repo}"
 
 
 @cache
@@ -36,21 +42,82 @@ def repo_info():
 
 
 @cache
-def available_issue_types() -> list[str]:
+def milestone_id_by_title(title: str) -> int | None:
+    milestone_number = call_repo_api(
+        "GET",
+        "milestones",
+        query_params={"per_page": 1, "title": title},
+        jq=".[].number",
+    )
+
+    if not milestone_number:
+        return
+
+    return int(milestone_number)
+
+
+@cache
+def color_of_label(label: str) -> str | None:
+    color = call_repo_api(
+        "GET",
+        f"labels/{label}",
+        jq=".color",
+        bypass_dry_run=True,
+    )
+
+    return f"#{color.strip()}" if color else None
+
+
+@cache
+def color_of_field_option(name: str, option: str) -> str | None:
+    candidates = [field for field in available_issue_fields() if field.name == name]
+
+    if not candidates:
+        return None
+
+    field = candidates[0]
+
+    color = field.option_colors.get(option)
+
+    return name_to_hex(color.strip()) if color else None
+
+
+@cache
+def color_of_issue_type(name: str) -> str | None:
+    candidates = [typ for typ in available_issue_types() if typ.name == name]
+    if not candidates:
+        return None
+
+    typ = candidates[0]
+    return name_to_hex(typ.color.strip()) if typ.color else None
+
+
+class IssueType(NamedTuple):
+    name: str
+    color: str
+
+    def __str__(self) -> str:
+        return self.name
+
+
+@cache
+def available_issue_types() -> list[IssueType]:
     repo = repo_info()
 
     if not repo.in_organization:
         return []
 
-    return json.loads(
-        call_api(
-            "GET",
-            f"/orgs/{repo.owner}/issue-types",
-            jq="[ .[].name ]",
-            bypass_dry_run=True,
+    return [
+        IssueType(**typ)
+        for typ in json.loads(
+            call_api(
+                "GET",
+                f"/orgs/{repo.owner}/issue-types",
+                bypass_dry_run=True,
+            )
+            or "[]"
         )
-        or "[]"
-    )
+    ]
 
 
 type IssueFieldType = Literal["number", "single_select", "text", "date"]
@@ -61,6 +128,7 @@ class IssueField(NamedTuple):
     id: int
     type: IssueFieldType
     options: list[str]
+    option_colors: dict[str, str]
 
     def normalize_value(self, val: Any) -> Any:
         """
@@ -103,7 +171,12 @@ def available_issue_fields() -> list[IssueField]:
                     type: .data_type,
                     options: [
                         (.options // [])[].name
-                    ] 
+                    ],
+                    option_colors: (
+                        (.options // []) | map({
+                            (.name): .color
+                        }) | add
+                    ) // { }
                 }
 
                 ]
@@ -198,12 +271,95 @@ def resolve_issue_field_shorthand(shorthand: str) -> tuple[IssueField, str]:
     )
 
 
+class IssueFieldValues:
+    values: dict[str, tuple[IssueFieldType, str | float]]
+
+    def normalize_key(self, key: str):
+        return key.lower().replace(" ", "_")
+
+    def __init__(
+        self, values: None | dict[str, tuple[IssueFieldType, str | float]]
+    ) -> None:
+        if values is None:
+            self.values = {}
+            return
+
+        self.values = {
+            self.normalize_key(key): value for (key, value) in values.items()
+        }
+
+    def __getattr__(self, key):
+        datatype, value = self.values.get(self.normalize_key(key), (None, None))
+
+        return ("field", datatype, key, value)
+
+
+class IssueFromGithub(NamedTuple):
+    id: int
+    number: int
+    title: str
+    description: str
+    type: str | None
+    fields: IssueFieldValues
+    milestone: str | None
+    labels: set[str]
+
+
+@cache
+def issue_by_number(number: int | None):
+    if number is None:
+        return
+
+    raw = json.loads(
+        call_repo_api(
+            "GET",
+            f"issues/{number}",
+            jq="""
+        {
+            id: .id,
+            number: .number,
+            title: .title,
+            type: .type.name,
+            description: .body,
+            milestone: .milestone.title,
+            labels: [ .labels[].name ],
+            fields: .issue_field_values | map({
+                (.issue_field_name): if .data_type == "single_select"
+                    then [.data_type, .single_select_option.name]
+                    else [.data_type, .value]
+                end
+            }) | add
+        }
+    """.replace("\n", "").strip(),
+        )
+        or "null"
+    )
+
+    if raw is None:
+        return
+
+    return IssueFromGithub(**(raw | {"fields": IssueFieldValues(raw["fields"])}))
+
+
 @cache
 def issue_id(number: int):
     issue_id = call_repo_api("GET", f"issues/{number}", jq=".id")
     if not issue_id:
         raise Exception(f"Could not retrieve issue ID for issue #{number}")
     return int(issue_id)
+
+
+@cache
+def max_issue_number_digits():
+    return json.loads(
+        call_repo_api(
+            "GET",
+            "issues",
+            jq=".[0].number | tostring | length",
+            query_params={"per_page": 1, "sort": "created", "direction": "desc"},
+        )
+        or "3"
+    )
 
 
 type HTTPMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
@@ -214,6 +370,7 @@ def call_api(
     route: str,
     jq="",
     bypass_dry_run=False,
+    query_params: dict[str, str | int] | None = None,
     **body_fields: Any,
 ):
     cmd = ["gh", "api"]
@@ -226,7 +383,10 @@ def call_api(
         )
         bypass_dry_run = False
 
-    cmd += [route]
+    if query_params:
+        cmd += [route + "?" + urlencode({k: str(v) for k, v in query_params.items()})]
+    else:
+        cmd += [route]
 
     for key, value in body_fields.items():
         for field in serialize_body_field(key, value):
@@ -275,9 +435,14 @@ def call_repo_api(
     method: HTTPMethod,
     route: str,
     jq="",
+    query_params: None | dict[str, str | int] = None,
     **body_fields: Any,
 ):
     repo = repo_info()
     return call_api(
-        method, f"/repos/{repo.owner}/{repo.repo}/{route}", jq=jq, **body_fields
+        method,
+        f"/repos/{repo.owner}/{repo.repo}/{route}",
+        jq=jq,
+        query_params=query_params,
+        **body_fields,
     )

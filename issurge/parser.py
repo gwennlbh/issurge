@@ -256,12 +256,12 @@ class Issue(NamedTuple):
         issue_types_to_add = [
             t
             for t in available_issue_types
-            if t.lower() in (l.lower() for l in self.labels)
+            if t.name.lower() in (l.lower() for l in self.labels)
         ]
 
         if len(issue_types_to_add) > 1:
             print(
-                f"[red bold]Cannot add multiple issue types: [/] {', '.join(issue_types_to_add)}"
+                f"[red bold]Cannot add multiple issue types: [/] {', '.join(map(str, issue_types_to_add))}"
             )
             exit(1)
 
@@ -284,7 +284,7 @@ class Issue(NamedTuple):
         for l in self.labels:
             # issue type will be set later with a REST API call
             # (see https://github.com/cli/cli/issues/9696)
-            if issue_type and l.lower() == issue_type.lower():
+            if issue_type and l.lower() == issue_type.name.lower():
                 continue
             command += ["-l", l]
         if self.milestone:
