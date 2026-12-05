@@ -63,8 +63,8 @@ def run(opts=None):
     elif opts["new"]:
         issue = interactive.create_issue(" ".join(opts["<words>"]))
         debug(f"Submitting {issue.display()}")
-        number, url = issue.submit(opts["<submitter-args>"])
-        print(f"Created issue #{number}: {url}")
+        url, number = issue.submit(opts["<submitter-args>"])
+        interactive.display_issue(number, issue)
     else:
         print("Submitting issues...")
         references_resolutions: dict[int, int] = {}

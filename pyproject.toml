@@ -16,6 +16,9 @@ dependencies = [
     "docopt>=0.6.2,<0.7",
     "pytest-antilru>=2.0.1",
     "rich>=15.0.0,<16",
+    "platformdirs>=4.14.9",
+    "pyyaml>=6.0.4",
+    "webcolors>=25.10.0",
 ]
 
 [project.scripts]

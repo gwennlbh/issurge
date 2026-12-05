@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 import pytest
 
 import issurge.github
+from issurge.github import IssueType
 from issurge.main import run
 from issurge.parser import Issue, subprocess
 from issurge.utils import debugging, dry_running
@@ -351,7 +352,9 @@ def test_cannot_set_two_issue_types(setup, default_opts):
             owner="gwennlbh",
             repo="gh-api-playground",
         )
-        available_issue_types.return_value = ["Bug", "Feature", "Task"]
+        available_issue_types.return_value = [
+            IssueType(name=name, color="blue") for name in ["Bug", "Feature", "Task"]
+        ]
         with pytest.raises(SystemExit):
             run(
                 opts={
@@ -373,7 +376,9 @@ def test_set_issue_type(setup, default_opts):
             owner="gwennlbh",
             repo="gh-api-playground",
         )
-        available_issue_types.return_value = ["Bug", "Feature", "Task"]
+        available_issue_types.return_value = [
+            IssueType(name=name, color="blue") for name in ["Bug", "Feature", "Task"]
+        ]
         run(
             opts={
                 **default_opts,
