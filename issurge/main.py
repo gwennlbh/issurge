@@ -49,7 +49,7 @@ quick_syntax_help = "\n".join(
 def run(opts=None):
     opts = opts or docopt(
         (__doc__ or "").format(
-            version=Text(version("issurge")).stylize("blue"),
+            version=render_to_ansi(Text(version("issurge"), style="blue")).rstrip(),
             quick_syntax_help=render_to_ansi(Markdown(quick_syntax_help)),
         )
     )
