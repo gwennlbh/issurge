@@ -1,10 +1,12 @@
 import os
 import webbrowser
+from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import urlparse
 
 import pytest
+from rich.text import Text
 
 import issurge.github
 from issurge.github import IssueType
@@ -68,6 +70,18 @@ def default_opts():
         "--open": False,
         "--help-syntax": False,
     }
+
+
+def test_help_shows_installed_version(capsys):
+    with (
+        patch("sys.argv", ["issurge", "--help"]),
+        pytest.raises(SystemExit) as exit_info,
+    ):
+        run()
+
+    assert exit_info.value.code in (None, 0)
+    help_text = Text.from_ansi(capsys.readouterr().out).plain
+    assert f"issurge v{version('issurge')}" in help_text.splitlines()
 
 
 def test_dry_run_is_set_when_dry_run_is_passed(setup, default_opts):
